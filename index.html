@@ -54,9 +54,11 @@ details.question-edit>.q{margin:0;border:0;border-radius:0;min-width:0}
 .publish-bar{position:sticky;bottom:0;z-index:9;background:#fff;border:1px solid #c8d9f5;border-radius:15px;padding:14px;margin-top:16px;box-shadow:0 -4px 22px #163c8818}
 .publish-bar .row{margin-top:8px}.publish-message:not(:empty){color:#9b2832;font-size:15px;white-space:pre-wrap}.publish-success{border:2px solid #a8d9c4}.preview-question{margin:0}
 @media(max-width:480px){.publish-bar .row>*{flex:1 1 100%}.sharebox .row input{flex:1 1 100%;width:100%}.publish-bar{padding:10px}.sharebox .row>.btn{flex:1 1 100%}}
+
+.point-note{color:#176b48;font-size:13px}.point-note.point-warning{color:#a52d3a;font-weight:700}
 </style>
 </head>
-<body><header><div class="brand"><div class="logo" aria-hidden="true">✦</div><div>LỚP HỌC THẦY LINH <div><small style="font-size:11px;font-weight:600">NGỮ VĂN · HỌC TẬP SÁNG TẠO · v3.3</small></div></div></div><button id="home" class="btn secondary">Trang chủ</button></header>
+<body><header><div class="brand"><div class="logo" aria-hidden="true">✦</div><div>LỚP HỌC THẦY LINH <div><small style="font-size:11px;font-weight:600">NGỮ VĂN · HỌC TẬP SÁNG TẠO · v3.4</small></div></div></div><button id="home" class="btn secondary">Trang chủ</button></header>
 <main><div id="notice"></div><div id="status" class="status" role="status" aria-live="polite"></div><div id="view"></div></main><footer>LỚP HỌC THẦY LINH · Học từng bước, tiến bộ mỗi ngày.</footer>
 <script type="module">
 import {firebaseConfig} from './firebase-config.js';
@@ -128,18 +130,73 @@ function embeddedChoiceMarkers(value){
  const text=normalizeWordText(value);
  return /(?:^|\s)(?:\([A-D]\)|[A-D]\s*[.)．。:：、）])\s*\S/m.test(text);
 }
+function readPoint(value){
+ const t=normalizeWordText(value).trim().replace(/^\(+|\)+$/g,'').trim();
+ const m=t.match(/^(\d{1,3}(?:[.,]\d{1,4})?)\s*(?:điểm|đ\.?|d(?:iem)?|points?|pts?)?$/i);
+ if(!m)return null;const n=Number(m[1].replace(',','.'));return Number.isFinite(n)&&n>0&&n<=100?n:null;
+}
+function stripQuestionPoint(value){
+ let text=normalizeWordText(value).trim(),found=[];
+ // Explicit score tags, including before the question text and after its final punctuation.
+ const re=/\(\s*(?:điểm\s*[:：]?\s*)?(\d{1,3}(?:[.,]\d{1,4})?)\s*(?:điểm|đ\.?|d(?:iem)?|points?|pts?)\s*\)/gi;
+ text=text.replace(re,(all,n)=>{const p=readPoint(n);if(p!==null)found.push(p);return ''});
+ const head=text.match(/^\s*(\d{1,3}(?:[.,]\d{1,4})?)\s*(?:điểm|đ\.?|points?|pts?)\s*(?:[.:：–-]|\s)\s*/i);
+ if(head){const p=readPoint(head[1]);if(p!==null){found.push(p);text=text.slice(head[0].length)}}
+ const tail=text.match(/(?:^|[ \t])(\d{1,3}(?:[.,]\d{1,4})?)\s*(?:điểm|đ\.?|points?|pts?)\s*[.]?\s*$/i);
+ if(tail){const p=readPoint(tail[1]);if(p!==null){found.push(p);text=text.slice(0,tail.index)}}
+ return {text:text.trim().replace(/^[.:：–-]\s*/,'').replace(/[ \t]{2,}/g,' '),points:[...new Set(found)]};
+}
+function parseRubricLine(value){
+ const text=normalizeWordText(value).trim();
+ let m=text.match(/^(.*?)\s*\t\s*(\d{1,3}(?:[.,]\d{1,4})?)\s*(?:điểm|đ\.?)?\s*$/i)
+ ||text.match(/^(.*?)\s*[:–-]?\s*\(?\s*(\d{1,3}(?:[.,]\d{1,4})?)\s*(?:điểm|đ\.?|points?|pts?)\s*\)?\s*[.]?$/i)
+ ||text.match(/^(.*?)\s*[:–-]\s*(\d{1,3}(?:[.,]\d{1,4})?)\s*$/);
+ if(!m)return null;
+ let label=m[1].trim().replace(/[\s:–-]+$/,'');let max=readPoint(m[2]);
+ if(!label||max===null)return null;
+ if(/^(?:tổng(?:\s+(?:số|cộng|điểm))*|điểm(?:\s+tối\s+đa)?|thang điểm|cộng|total)$/i.test(label))return {label,max,total:true};
+ return {label,max,total:false};
+}
+function rubricDetails(lines){
+ const criteria=[],totals=[],unscored=[];
+ for(const line of lines.flatMap(x=>String(x).split('\n'))){const x=parseRubricLine(line);if(x){if(x.total)totals.push(x.max);else criteria.push({label:x.label,max:x.max})}else if(line.trim())unscored.push(line)}
+ return {criteria,totals,unscored};
+}
+function normalizeScoreTables(blocks,keyOnly=false){
+ const out=[];let cols=null,active=false,lastNum=null;
+ const norm=x=>String(x).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').toLowerCase().trim();
+ for(const b of blocks){
+  if(!b.cells){cols=null;active=false;lastNum=null;out.push(b);continue}
+  const cells=b.cells.map(c=>normalizeWordText(c).trim()),h=cells.map(norm);
+  const qi=h.findIndex(x=>/^(cau(?: hoi)?|stt|so cau)$/.test(x)),pi=h.findIndex(x=>/^(diem(?: so| toi da)?|thang diem|so diem)$/.test(x)),ai=h.findIndex(x=>/^(dap an(?: dung)?|tra loi)$/.test(x)),ci=h.findIndex(x=>/^(noi dung(?: dap an)?|huong dan cham|tieu chi(?: cham)?|yeu cau(?: can dat)?)$/.test(x));
+  if(qi>=0&&pi>=0&&(ai>=0||ci>=0||keyOnly)){
+   cols={qi,pi,ai,ci};active=true;lastNum=null;out.push({text:'ĐÁP ÁN VÀ HƯỚNG DẪN CHẤM',images:[]});continue
+  }
+  if(!active||!cols){out.push(b);continue}
+  const cell=cells[cols.qi]||'',m=cell.match(/^(?:Câu\s*)?(\d+)\s*[.:)]?$/i),p=readPoint(cells[cols.pi]||''),ans=cols.ai>=0?cells[cols.ai]||'':'',detail=cols.ci>=0?cells[cols.ci]||'':'';
+  if(m){lastNum=Number(m[1]);out.push({text:'Câu '+lastNum+':',images:[]})}
+  if(!lastNum){out.push(b);continue}
+  if(/^[A-D]$/i.test(ans)){out.push({text:'Đáp án: '+ans.toUpperCase(),images:[]});if(p!==null)out.push({text:'Điểm: '+p,images:[]});if(detail)out.push({text:detail,images:[]});continue}
+  const content=[ans,detail].filter(Boolean).join(' – ');
+  if(p!==null&&content){out.push({text:content.replace(/\n/g,' ')+' : '+p+' điểm',images:[]})}
+  else if(p!==null&&m)out.push({text:'Điểm: '+p,images:[]});
+  else if(content)out.push({text:content,images:[]});
+ }
+ return out;
+}
 function parseBlocks(blocks,keyOnly=false){
  const norm=x=>String(x).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().trim();
  const pointRE=/\(?\s*(\d+(?:[.,]\d+)?)\s*(?:điểm|đ)\s*\)?\s*$/i;
  const number=x=>Number(String(x).replace(',','.'));
  const lines=[];
- for(const b of blocks){
+ for(const b of normalizeScoreTables(blocks,keyOnly)){
   const raw=normalizeWordText(b.text);
   const parts=raw.split('\n').flatMap(t=>t.split(/(?<=\S)[ \t]+(?=(?:Câu|Question)\s*\d+\s*[.:：)\-]\s*)/i));
   parts.forEach((text,j)=>lines.push({text,images:j===parts.length-1?(b.images||[]):[]}));
  }
- let qs=[],q=null,section='',part=keyOnly?'key':'body',intro=[],warnings=[],lastOpt=-1;const original=new Map();
- const make=(num,text)=>({num,section,type:section==='mc'?'mc':'text',text,passage:'',opts:['','','',''],correct:'',points:'',guide:[],rubric:[],images:[]});
+ let qs=[],q=null,section='',part=keyOnly?'key':'body',intro=[],warnings=[],lastOpt=-1;const original=new Map();let sectionGroup=null;const groups=[];let globalEach=null;
+ function setPoint(q,p,source){if(!q||p===null||!Number.isFinite(Number(p))||Number(p)<=0)return;const v=Number(p);if(q.points&&Math.abs(Number(q.points)-v)>0.000001){warnings.push('Câu '+q.num+' có hai mức điểm ('+q.points+' và '+v+'); cần đối chiếu.');q.pointConflict=true;return}q.points=String(v);q.pointSource=source}
+ const make=(num,text)=>({num,section,type:section==='mc'?'mc':'text',text,passage:'',opts:['','','',''],correct:'',points:'',pointSource:'',guide:[],rubric:[],images:[]});
  const findKey=num=>{let matches=qs.filter(x=>x.num===num&&(!section||x.section===section));if(!matches.length)matches=qs.filter(x=>x.num===num);if(!matches.length&&keyOnly){const x=make(num,'');qs.push(x);return x}if(matches.length===1)return matches[0];warnings.push('Không ghép chắc chắn đáp án câu '+num);return null};
  function content(line,forceStem=false){
   if(!original.has(q))original.set(q,[]);original.get(q).push(line);
@@ -163,7 +220,7 @@ function parseBlocks(blocks,keyOnly=false){
    const next=lines.slice(bi+1).find(x=>x.text.trim());
    if(!q||/^Câu\s*\d+\s*[.:：)\-]/i.test(next?.text||'')){part='key';q=null;section=''}else part='rubric';continue
   }
-  if((/^(?:phan|muc)\s+(?:[ivx]+|\d+)/.test(n)||/^(?:[ivx]+|\d+)\s*[.:)\-]\s*(?:trac nghiem|tu luan|doc hieu|viet|lam van)\b/.test(n)||/^(?:trac nghiem|tu luan|doc hieu|viet|lam van)(?:\s*[:.(–-]|$)/.test(n))&&/trac nghiem|tu luan|doc hieu|viet|lam van/.test(n)){section=/trac nghiem/.test(n)?'mc':/tu luan|\bviet\b|lam van/.test(n)?'text':'';q=null;lastOpt=-1;if(!keyOnly&&part!=='key')part='body';continue}
+  if((/^(?:phan|muc)\s+(?:[ivx]+|\d+)/.test(n)||/^(?:[ivx]+|\d+)\s*[.:)\-]\s*(?:trac nghiem|tu luan|doc hieu|viet|lam van)\b/.test(n)||/^(?:trac nghiem|tu luan|doc hieu|viet|lam van)(?:\s*[:.(–-]|$)/.test(n))&&/trac nghiem|tu luan|doc hieu|viet|lam van/.test(n)){section=/trac nghiem/.test(n)?'mc':/tu luan|\bviet\b|lam van/.test(n)?'text':'';q=null;lastOpt=-1;if(!keyOnly&&part!=='key'){part='body';const tag=stripQuestionPoint(line);sectionGroup={items:[],total:tag.points.length===1?tag.points[0]:null,each:null};groups.push(sectionGroup);const each=line.match(/(?:mỗi\s+câu|mỗi\s+đáp\s+án\s+đúng)[^\d]{0,35}(\d+(?:[.,]\d+)?)\s*(?:điểm|đ)/i);if(each){sectionGroup.each=readPoint(each[1]);if(sectionGroup.total===sectionGroup.each)sectionGroup.total=null}}continue}
   if(part==='key'&&/^\s*(?:\d+\s*[.\-:)\t ]\s*[A-D]\s*[;,\t ]*)+$/i.test(line)){
    for(const m of line.matchAll(/(\d+)\s*[.\-:)\t ]\s*([A-D])/gi)){const k=findKey(Number(m[1]));if(k)k.correct=m[2].toUpperCase()}continue
   }
@@ -171,11 +228,12 @@ function parseBlocks(blocks,keyOnly=false){
    const ids=line.match(/\d+/g).map(Number),next=lines[bi+1]?.text.trim()||'',a=next.replace(/^(?:Đáp án|Answer)\s*[:：]?\s*/i,'').split(/[\s,;]+/);
    if(a.length===ids.length&&a.every(x=>/^[A-D]$/i.test(x))){ids.forEach((id,j)=>{const k=findKey(id);if(k)k.correct=a[j].toUpperCase()});bi++;continue}
   }
-  const m=line.match(/^(?:Câu\s*|Question\s*)(\d+)\s*(?:[.:：)\-]|\t)\s*(.*)$/i)||((part!=='guide'&&part!=='rubric')?line.match(/^(\d+)[.)\t]\s*(.*)$/):null);
+  const each=line.match(/^(?:mỗi\s+câu(?:\s+(?:trả lời|trắc nghiệm|đúng))*|mỗi\s+đáp\s+án\s+đúng)[^\d]{0,40}(\d+(?:[.,]\d+)?)\s*(?:điểm|đ)/i);if(each&&!keyOnly&&part==='body'){if(sectionGroup)sectionGroup.each=readPoint(each[1]);else globalEach=readPoint(each[1]);continue}
+  const m=line.match(/^(?:Câu\s*|Question\s*)(\d+)\s*(?:(?=[(])|[.:：)\-]|\t)\s*(.*)$/i)||((part!=='guide'&&part!=='rubric')?line.match(/^(\d+)[.)\t]\s*(.*)$/):null);
   if(m){
-   const num=Number(m[1]),body=m[2].trim();lastOpt=-1;
-   if(part==='key'||keyOnly){q=findKey(num);part='key';if(!q)continue;let k=body.match(/^(?:Đáp án\s*[:：]?\s*)?([A-D])(?:\s*[,;–-]?\s*(\d+(?:[.,]\d+)?)\s*(?:điểm|đ)?)?$/i);if(k){q.correct=k[1].toUpperCase();if(k[2])q.points=String(number(k[2]))}else if(body){const p=body.match(pointRE);if(p&&body.replace(pointRE,'').trim()==='')q.points=String(number(p[1]));else q.rubric.push(body)}continue}
-   q=make(num,'');let stem=body,p=stem.match(pointRE);if(p){q.points=String(number(p[1]));stem=stem.replace(pointRE,'').trim()}
+   const num=Number(m[1]),body=m[2].trim();lastOpt=-1;const tag=stripQuestionPoint(body);
+   if(part==='key'||keyOnly){q=findKey(num);part='key';if(!q)continue;if(tag.points.length===1)setPoint(q,tag.points[0],'Đáp án / barem');if(tag.points.length>1){q.pointConflict=true;warnings.push('Câu '+num+' có nhiều mức điểm trong tiêu đề đáp án.')}let k=tag.text.match(/^(?:Đáp án\s*[:：]?\s*)?([A-D])(?:\s*[,;–-]?\s*(\d+(?:[.,]\d+)?)\s*(?:điểm|đ)?)?$/i);if(k){q.correct=k[1].toUpperCase();if(k[2])setPoint(q,number(k[2]),'Đáp án / barem')}else if(tag.text){if(!tag.points.length&&readPoint(tag.text)!==null&&/^\s*\d+(?:[.,]\d+)?\s*(?:điểm|đ)\s*$/i.test(tag.text))setPoint(q,readPoint(tag.text),'Đáp án / barem');else q.rubric.push(tag.text+(tag.points.length===1?' ('+tag.points[0]+' điểm)':''))}continue}
+   q=make(num,'');let stem=tag.text;if(tag.points.length===1)setPoint(q,tag.points[0],'Điểm ghi trong đề');if(tag.points.length>1){q.pointConflict=true;warnings.push('Câu '+num+' có nhiều mức điểm trong nội dung; cần kiểm tra.')}if(sectionGroup)sectionGroup.items.push(q);
    if(intro.length){q.passage=intro.join('\n');intro=[]}qs.push(q);part='body';if(stem)content(stem,true);q.images.push(...b.images);continue
   }
   if(!q){if(!keyOnly&&part==='body')intro.push(line);else if(part==='key')warnings.push('Nội dung đáp án chưa gắn câu: '+line.slice(0,100));continue}
@@ -183,7 +241,8 @@ function parseBlocks(blocks,keyOnly=false){
   if(/^(?:huong dan cham|barem(?: diem)?|tieu chi cham)(?:\s*[:.]|$)/.test(n)){part='rubric';const v=line.replace(/^[^:：]+[:：]\s*/,'');if(v!==line&&v.trim())q.rubric.push(v);continue}
   const k=line.match(/^Đáp án(?: đúng)?\s*[:：]\s*(.*)$/i);
   if(k){const v=k[1].trim();if(/^[A-D]$/i.test(v))q.correct=v.toUpperCase();else if(v)q.rubric.push(v);lastOpt=-1;continue}
-  const p=line.match(/^(?:Điểm|Thang điểm|Tổng điểm)\s*[:：]?\s*(\d+(?:[.,]\d+)?)/i);if(p){q.points=String(number(p[1]));continue}
+  const p=line.match(/^(?:Điểm(?:\s+tối đa)?|Thang điểm|Tổng điểm)\s*[:：]?\s*(\d+(?:[.,]\d+)?)\s*(?:điểm|đ)?\s*$/i);if(p){setPoint(q,readPoint(p[1]),part==='body'?'Điểm ghi trong đề':'Đáp án / barem');continue}
+  if(part==='body'&&/^\(?\s*\d+(?:[.,]\d+)?\s*(?:điểm|đ)\s*\)?\s*[.]?$/i.test(line)){setPoint(q,readPoint(line.replace(/\.$/,'')),'Điểm ghi trong đề');continue}
   if(part==='guide'){q.guide.push(line);continue}
   if(part==='rubric'||part==='key'){if(/^[A-D]$/i.test(line))q.correct=line.toUpperCase();else q.rubric.push(line);continue}
   content(line);q.images.push(...b.images);
@@ -203,7 +262,14 @@ function parseBlocks(blocks,keyOnly=false){
     if(embeddedChoiceMarkers(x.text)||x.opts.some(embeddedChoiceMarkers))warnings.push('Câu '+x.num+' có thể còn phương án dính trong nội dung. Kiểm tra hoặc dùng nút Tách A–D.');
    }
   }
-  if(x.opts.some(Boolean))x.type='mc';if(x.type==='mc'&&x.opts.some(v=>!v)&&!keyOnly)warnings.push('Câu '+x.num+' thiếu phương án; kiểm tra bản gốc.');if(!x.points&&x.rubric.length){const pts=x.rubric.map(t=>t.match(pointRE));if(pts.every(Boolean))x.points=String(pts.reduce((a,p)=>a+number(p[1]),0))}}
+  if(x.opts.some(Boolean))x.type='mc';if(x.type==='mc'&&x.opts.some(v=>!v)&&!keyOnly)warnings.push('Câu '+x.num+' thiếu phương án; kiểm tra bản gốc.');if(x.rubric.length){const d=rubricDetails(x.rubric);const total=[...new Set(d.totals)];if(total.length===1)setPoint(x,total[0],'Tổng điểm barem');if(total.length>1){x.pointConflict=true;warnings.push('Câu '+x.num+' có nhiều tổng điểm trong barem.')}if(d.criteria.length&&!d.unscored.length){const sum=Math.round(d.criteria.reduce((n,c)=>n+c.max,0)*10000)/10000;setPoint(x,sum,'Cộng tiêu chí barem')}else if(d.criteria.length&&!x.points)warnings.push('Câu '+x.num+' có barem chưa đủ điểm; không tự cộng thiếu.')}
+ }
+ for(const g of groups){
+  if(g.each!==null){for(const x of g.items)setPoint(x,g.each,'Điểm mỗi câu ghi trong đề')}
+  if(g.total!==null&&g.items.length===1)setPoint(g.items[0],g.total,'Điểm của phần chỉ có một câu');
+  if(g.total!==null&&g.items.length>1){const missing=g.items.filter(x=>!x.points&&!x.pointConflict),known=g.items.reduce((n,x)=>n+Number(x.points||0),0);if(missing.length===1&&g.items.every(x=>!x.pointConflict)&&g.total>known)setPoint(missing[0],Math.round((g.total-known)*10000)/10000,'Điểm còn lại của phần');else if(!missing.length&&Math.abs(known-g.total)>0.00001)warnings.push('Tổng điểm các câu không khớp điểm của phần: '+known+' / '+g.total);else if(missing.length>1)warnings.push('Phần có tổng '+g.total+' điểm nhưng chưa rõ phân bổ '+missing.length+' câu.')}
+ }
+ if(globalEach!==null)for(const x of qs)if(x.type==='mc')setPoint(x,globalEach,'Điểm mỗi câu ghi trong đề');
  return {qs,warnings};
 }
 async function readDocx(file){
@@ -226,7 +292,7 @@ async function readDocx(file){
  async function imageFor(id){if(images.has(id))return images.get(id);let target=rel.get(id)||'',path=target.startsWith('/')?target.slice(1):'word/'+target,bytes=map.get(path);if(!bytes){warnings.push('Ảnh hoặc đối tượng không hỗ trợ: '+target);return ''}if(bytes.length>350000){warnings.push('Ảnh lớn hơn 350 KB chưa nhập: '+target);return ''}let mime=/\.png$/i.test(path)?'image/png':/\.webp$/i.test(path)?'image/webp':'image/jpeg';let data=await new Promise((resolve,reject)=>{let reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(new Blob([bytes],{type:mime}))});images.set(id,data);return data}
  const blocks=[];const body=nodes(doc,'body')[0];
  async function paragraph(p){const text=Array.from(p.getElementsByTagName('*')).map(x=>x.localName==='t'?x.textContent:x.localName==='tab'?'\t':x.localName==='br'||x.localName==='cr'?'\n':x.localName==='noBreakHyphen'?'‑':'').join('');let imgs=[];for(const x of nodes(p,'blip')){let id=x.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','embed');if(id){const img=await imageFor(id);if(img)imgs.push(img)}}return {text:normalizeWordText(text),images:imgs}}
- for(const node of Array.from(body.children)){if(node.localName==='p')blocks.push(await paragraph(node));else if(node.localName==='tbl'){for(const row of nodes(node,'tr')){const cells=[];let imgs=[];for(const c of Array.from(row.children).filter(x=>x.localName==='tc')){let pp=[];for(const p of nodes(c,'p')){let a=await paragraph(p);pp.push(a.text);imgs.push(...a.images)}cells.push(pp.join('\n'))}blocks.push({text:cells.join('\t'),images:imgs})}}}
+ for(const node of Array.from(body.children)){if(node.localName==='p')blocks.push(await paragraph(node));else if(node.localName==='tbl'){for(const row of nodes(node,'tr')){const cells=[];let imgs=[];for(const c of Array.from(row.children).filter(x=>x.localName==='tc')){let pp=[];for(const p of nodes(c,'p')){let a=await paragraph(p);pp.push(a.text);imgs.push(...a.images)}cells.push(pp.join('\n'))}blocks.push({text:cells.join('\t'),images:imgs,cells})}}}
  return {blocks,warnings};
 }
 function editor(){
@@ -237,7 +303,7 @@ function editor(){
  function move(block,delta){const i=questions.findIndex(q=>q.block===block),j=i+delta;if(i<0||j<0||j>=questions.length)return;[questions[i],questions[j]]=[questions[j],questions[i]];questions.forEach(q=>qs.append(q.block));renumber()}
  function add(data={}){if(questions.length>=30)throw Error('Tối đa 30 câu mỗi bài.');
  const type=el('select',{},el('option',{value:'mc'},'Trắc nghiệm'),el('option',{value:'text'},'Tự luận'));type.value=data.type||'text';
- const text=area('Nội dung câu hỏi',data.text||''),passage=area('Ngữ liệu chung nếu có',data.passage||''),points=inp('Nhập điểm',data.points??'','number');points.min='0.01';points.max='100';points.step='0.01';
+ const text=area('Nội dung câu hỏi',data.text||''),passage=area('Ngữ liệu chung nếu có',data.passage||''),points=inp('Nhập điểm',data.points??'','number');points.min='0.01';points.max='100';points.step='0.0001';points.min='0.0001';const pointNote=el('small',{class:'point-note'+(data.pointConflict?' point-warning':'')},data.pointConflict?'Có mức điểm mâu thuẫn – kiểm tra lại':data.pointSource?'Tự điền: '+data.pointSource:data.points?'Điểm từ tài liệu':'Chưa nhận diện điểm – cần bổ sung');points.addEventListener('input',()=>{pointNote.textContent='Điểm do giáo viên xác nhận / sửa';pointNote.classList.remove('point-warning')});
  const opts=['A','B','C','D'].map((k,i)=>area('Nhập phương án '+k,data.opts?.[i]||''));opts.forEach(o=>o.maxLength=3000);
  const correct=el('select',{},el('option',{value:''},'Chọn đáp án'),['A','B','C','D'].map((k,i)=>el('option',{value:String(i)},'Đáp án '+k)));correct.value=/^[A-D]$/.test(data.correct||'')?String(data.correct.charCodeAt(0)-65):'';
  const guide=area('Mỗi dòng một mục hướng dẫn. Ví dụ: Mở đoạn: Giới thiệu vấn đề.',(data.guide||[]).join('\n')),rubric=area('Mỗi dòng một tiêu chí và điểm tối đa, ví dụ: Giải thích: 1 điểm',(data.rubric||[]).join('\n'));
@@ -246,11 +312,11 @@ function editor(){
  const optionPreview=div('options');
  function showOptionPreview(){optionPreview.replaceChildren(...opts.map((o,j)=>div('choice preview-choice',div('letter',String.fromCharCode(65+j)),div('option-text',o.value.trim()||'(Chưa có nội dung)'))))}
  opts.forEach(o=>o.addEventListener('input',showOptionPreview));showOptionPreview();
- const mc=div('stack mc-editor',el('strong',{},'Các phương án lựa chọn'),btn('Tách lại A–D',()=>{const source=[text.value,...opts.map((o,j)=>o.value.trim()?String.fromCharCode(65+j)+'. '+o.value.trim():'')].filter(Boolean).join('\n');const result=splitFourChoices(source)||splitFourChoices(text.value);if(!result)throw Error('Chưa tìm được một nhóm A–D rõ ràng. Hãy kiểm tra nội dung hoặc dán cả bốn phương án có ký hiệu vào ô Nội dung câu hỏi.');if(!confirm('Tách lại nội dung vào bốn ô A, B, C, D? Hãy kiểm tra đáp án đúng sau khi tách.'))return;text.value=result.stem||((source.startsWith(text.value)&&!embeddedChoiceMarkers(text.value))?text.value:'');opts.forEach((o,j)=>o.value=result.opts[j]);showOptionPreview();renumber()},'secondary'),opts.map((o,j)=>div('option-edit',div('letter',String.fromCharCode(65+j)),o)),field('Đáp án đúng (riêng giáo viên)',correct),el('small',{},'Xem trước – học sinh thấy mỗi lựa chọn một hàng'),optionPreview);const essayEditor=div('essay-editor',field('Khung gợi ý công khai cho học sinh (nếu có)',guide),el('small',{},'Học sinh sẽ viết vào ô tự luận lớn hoặc từng ô theo khung; không có giới hạn số từ trong ô nhập.'));const up=btn('↑ Lên',()=>move(block,-1),'secondary'),down=btn('↓ Xuống',()=>move(block,1),'secondary');const inner=div('q',div('row between',el('strong',{},'Câu hỏi '+(data.num||questions.length+1)),div('row',up,down,btn('Xóa câu',()=>{questions=questions.filter(x=>x.block!==block);block.remove();renumber()},'danger'))),field('Dạng câu',type),field('Ngữ liệu',passage),field('Nội dung',text),pic,field('Thêm ảnh',attach),field('Điểm tối đa',points),mc,essayEditor,field('Barem chấm (riêng giáo viên)',rubric));const heading=el('summary',{});const block=el('details',{class:'question-edit',open:questions.length===0},heading,inner);function syncType(){const isMC=type.value==='mc';mc.classList.toggle('hidden',!isMC);mc.hidden=!isMC;essayEditor.classList.toggle('hidden',isMC);essayEditor.hidden=isMC;renumber()}type.addEventListener('change',syncType);text.addEventListener('input',renumber);points.addEventListener('input',renumber);questions.push({block,heading,type,text,passage,points,opts,correct,guide,rubric,images,up,down});qs.append(block);syncType()}
+ const mc=div('stack mc-editor',el('strong',{},'Các phương án lựa chọn'),btn('Tách lại A–D',()=>{const source=[text.value,...opts.map((o,j)=>o.value.trim()?String.fromCharCode(65+j)+'. '+o.value.trim():'')].filter(Boolean).join('\n');const result=splitFourChoices(source)||splitFourChoices(text.value);if(!result)throw Error('Chưa tìm được một nhóm A–D rõ ràng. Hãy kiểm tra nội dung hoặc dán cả bốn phương án có ký hiệu vào ô Nội dung câu hỏi.');if(!confirm('Tách lại nội dung vào bốn ô A, B, C, D? Hãy kiểm tra đáp án đúng sau khi tách.'))return;text.value=result.stem||((source.startsWith(text.value)&&!embeddedChoiceMarkers(text.value))?text.value:'');opts.forEach((o,j)=>o.value=result.opts[j]);showOptionPreview();renumber()},'secondary'),opts.map((o,j)=>div('option-edit',div('letter',String.fromCharCode(65+j)),o)),field('Đáp án đúng (riêng giáo viên)',correct),el('small',{},'Xem trước – học sinh thấy mỗi lựa chọn một hàng'),optionPreview);const essayEditor=div('essay-editor',field('Khung gợi ý công khai cho học sinh (nếu có)',guide),el('small',{},'Học sinh sẽ viết vào ô tự luận lớn hoặc từng ô theo khung; không có giới hạn số từ trong ô nhập.'));const up=btn('↑ Lên',()=>move(block,-1),'secondary'),down=btn('↓ Xuống',()=>move(block,1),'secondary');const inner=div('q',div('row between',el('strong',{},'Câu hỏi '+(data.num||questions.length+1)),div('row',up,down,btn('Xóa câu',()=>{questions=questions.filter(x=>x.block!==block);block.remove();renumber()},'danger'))),field('Dạng câu',type),field('Ngữ liệu',passage),field('Nội dung',text),pic,field('Thêm ảnh',attach),field('Điểm tối đa',div('stack',points,pointNote)),mc,essayEditor,field('Barem chấm (riêng giáo viên)',rubric));const heading=el('summary',{});const block=el('details',{class:'question-edit',open:questions.length===0},heading,inner);function syncType(){const isMC=type.value==='mc';mc.classList.toggle('hidden',!isMC);mc.hidden=!isMC;essayEditor.classList.toggle('hidden',isMC);essayEditor.hidden=isMC;renumber()}type.addEventListener('change',syncType);text.addEventListener('input',renumber);points.addEventListener('input',renumber);questions.push({block,heading,type,text,passage,points,opts,correct,guide,rubric,images,up,down});qs.append(block);syncType()}
  const importBtn=btn('Đọc Word và tự phân loại',async()=>{importBtn.disabled=true;try{const doc=await readDocx(src.files[0]),parsed=parseBlocks(doc.blocks);let warnings=[...doc.warnings,...parsed.warnings],items=parsed.qs;if(!items.length)throw Error('Không nhận diện câu hỏi. Hãy đánh số Câu 1:, Câu 2: ...');if(items.length>30)throw Error('Tối đa 30 câu mỗi bài.');
- if(keyFile.files[0]){const kd=await readDocx(keyFile.files[0]),kp=parseBlocks(kd.blocks,true);warnings.push(...kd.warnings,...kp.warnings);for(const k of kp.qs){const matched=items.filter(x=>x.num===k.num);if(matched.length!==1){warnings.push('Đáp án câu '+k.num+' không ghép chắc chắn.');continue}const q=matched[0];if(k.correct)q.correct=k.correct;if(k.points)q.points=k.points;if(k.rubric.length)q.rubric=k.rubric;if(k.guide.length)warnings.push('File đáp án riêng có khung hướng dẫn câu '+k.num+'; hãy kiểm tra và chỉ chuyển nội dung được phép công khai sang ô gợi ý.')}}
- if(!title.value.trim())title.value=src.files[0].name.replace(/\.docx$/i,'');questions=[];qs.replaceChildren();items.forEach(add);const mc=items.filter(q=>q.type==='mc').length;report.textContent='Đã đọc '+items.length+' câu: '+mc+' trắc nghiệm, '+(items.length-mc)+' tự luận. Kiểm tra ngữ liệu, hình ảnh, khung, đáp án và điểm trước khi giao. '+warnings.join(' | ');if(items.some(x=>!x.points||x.type==='mc'&&!x.correct))report.textContent+=' Có câu thiếu điểm hoặc đáp án; cần bổ sung.'}finally{importBtn.disabled=false}});
- function criteria(text){return text.split(/\r?\n/).map(line=>{let m=line.trim().match(/^(.*?)[\s:–\-]*(?:\(\s*)?(\d+(?:[.,]\d+)?)\s*(?:điểm|đ)\s*\)?\s*$/i);return m&&m[1].trim()?{label:m[1].trim(),max:Number(m[2].replace(',','.'))}:null}).filter(x=>x&&x.max>0)}
+ if(keyFile.files[0]){const kd=await readDocx(keyFile.files[0]),kp=parseBlocks(kd.blocks,true);warnings.push(...kd.warnings,...kp.warnings);for(const k of kp.qs){let matched=items.filter(x=>x.num===k.num&&(!k.section||x.section===k.section));if(!matched.length)matched=items.filter(x=>x.num===k.num);if(matched.length!==1){warnings.push('Đáp án câu '+k.num+' không ghép chắc chắn.');continue}const q=matched[0];if(k.correct)q.correct=k.correct;if(k.points){if(q.points&&Math.abs(Number(q.points)-Number(k.points))>0.000001){q.pointConflict=true;warnings.push('Câu '+q.num+' điểm đề '+q.points+' khác barem '+k.points+'; giữ điểm đề để kiểm tra.')}else{q.points=k.points;q.pointSource=k.pointSource||'Đáp án / barem riêng'}}if(k.pointConflict)q.pointConflict=true;if(k.rubric.length)q.rubric=k.rubric;if(k.guide.length)warnings.push('File đáp án riêng có khung hướng dẫn câu '+k.num+'; hãy kiểm tra và chỉ chuyển nội dung được phép công khai sang ô gợi ý.')}}
+ if(!title.value.trim())title.value=src.files[0].name.replace(/\.docx$/i,'');questions=[];qs.replaceChildren();items.forEach(add);const mc=items.filter(q=>q.type==='mc').length,scored=items.filter(q=>q.points).length,total=items.reduce((n,q)=>n+Number(q.points||0),0);report.textContent='Đã đọc '+items.length+' câu: '+mc+' trắc nghiệm, '+(items.length-mc)+' tự luận. Tự điền điểm '+scored+'/'+items.length+' câu. Tổng điểm hiện có: '+fmt(total)+'. '+warnings.join(' | ');if(items.some(x=>!x.points||x.pointConflict||x.type==='mc'&&!x.correct))report.textContent+=' Có câu thiếu điểm, điểm mâu thuẫn hoặc thiếu đáp án; cần kiểm tra.'}finally{importBtn.disabled=false}});
+ function criteria(text){return rubricDetails([text]).criteria}
  const publish=btn('GIAO BÀI – LẤY MÃ & LINK',async()=>{if(busy)return;localMessage.textContent='';try{if(!title.value.trim()||!className.value.trim()||!questions.length)throw Error('Nhập tên bài, lớp và ít nhất một câu.');const d=deadline.value?new Date(deadline.value).getTime():0;if(d&&d<=Date.now())throw Error('Hạn nộp phải ở tương lai.');const publicQ=[],privateQ=[];for(const [i,q] of questions.entries()){const p=Number(q.points.value),t=q.text.value.trim(),options=q.type.value==='mc'?q.opts.map(x=>x.value.trim()):[],rub=q.rubric.value.trim(),cr=criteria(rub);if(!t||!Number.isFinite(p)||p<=0||p>100||options.some(x=>!x)||(q.type.value==='mc'&&q.correct.value==='')){q.block.open=true;q.block.scrollIntoView({block:'center'});throw Error('Kiểm tra nội dung, đáp án và điểm câu '+(i+1));}if(q.type.value==='mc'&&(embeddedChoiceMarkers(t)||options.some(embeddedChoiceMarkers))&&!confirm('Câu '+(i+1)+' có ký hiệu A–D bên trong nội dung. Có thể các lựa chọn còn dính nhau. Thầy xác nhận đã kiểm tra bốn ô riêng?')){q.block.open=true;q.block.scrollIntoView({block:'center'});return}if(q.type.value==='text'&&cr.length&&Math.abs(cr.reduce((n,c)=>n+c.max,0)-p)>0.001)throw Error('Tổng điểm tiêu chí không khớp điểm câu '+(i+1)+'. Sửa barem hoặc điểm.');publicQ.push({type:q.type.value,text:t,points:p,options,passage:q.passage.value.trim(),guide:q.type.value==='text'?q.guide.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean):[],images:q.images});privateQ.push({correct:q.type.value==='mc'?Number(q.correct.value):null,rubric:rub,criteria:cr})}
  const id=code(),data={owner:teacherId,title:title.value.trim(),className:className.value.trim(),deadline:d,createdAt:Date.now(),questions:publicQ},key={questions:privateQ};if(new TextEncoder().encode(JSON.stringify(data)).length>700000)throw Error('Đề có quá nhiều ảnh hoặc nội dung. Giảm kích thước ảnh hoặc chia đề.');if(!confirm('Xác nhận đã kiểm tra đề, khung gợi ý công khai, đáp án riêng và thang điểm?'))return;busy=true;publish.disabled=true;localMessage.textContent='Đang lưu đề vào cơ sở dữ liệu…';try{await createAssignment(id,data,key);mount(div('card publish-success',div('tile green','✓'),el('h2',{},'Giao bài thành công!'),el('p',{},data.title+' · '+data.className),shareBox(id),div('row',btn('Về danh sách',dashboard,'secondary'),btn('Xem đề đã giao',()=>previewPublished(data,id),'secondary'))))}finally{busy=false;publish.disabled=false}}catch(e){localMessage.textContent='Chưa giao được bài: '+(e?.message||String(e))+'. Mã và link chỉ có hiệu lực sau khi lưu thành công. Đề nháp vẫn còn.';throw e}});
  const previewPanel=div('stack hidden');const previewButton=btn('Xem trước toàn bộ đề',()=>{const hidden=previewPanel.classList.toggle('hidden');if(!hidden){previewPanel.replaceChildren(el('h3',{},'Học sinh sẽ nhìn thấy đề như sau'),el('small',{},'Xem trước, không nộp bài.'),studentPreview(questions.map(q=>({type:q.type.value,text:q.text.value,points:Number(q.points.value)||0,options:q.type.value==='mc'?q.opts.map(o=>o.value):[],passage:q.passage.value,images:q.images,guide:q.type.value==='text'?q.guide.value.split(/\r?\n/).map(t=>t.trim()).filter(Boolean):[]}))));previewPanel.scrollIntoView({block:'start'})}else previewPanel.replaceChildren()},'secondary');
