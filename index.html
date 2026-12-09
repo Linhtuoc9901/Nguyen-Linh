@@ -67,9 +67,10 @@ details.question-edit>.q{margin:0;border:0;border-radius:0;min-width:0}
 .optional-rubric{margin:10px 0;padding:10px 12px;border:1px solid #d4e1f5;border-radius:12px;background:#f8faff}.optional-rubric summary,.validation-panel summary{cursor:pointer;font-weight:650;line-height:1.6}.optional-rubric[open] summary{margin-bottom:10px}.batch-controls>*{flex:1 1 120px;width:auto;min-width:0}.batch-check{display:flex;align-items:center;gap:8px}.batch-check input{width:18px;height:18px}.publish-bar .score-total{margin-bottom:10px}
 
 .auto-grade{background:#eef4ff;border:1px solid #c7dafa;border-radius:14px;padding:14px;margin:12px 0;display:grid;gap:7px}.auto-grade>strong{font-size:22px;color:#194aa5}.auto-grade p{margin:0;font-size:14px}.grade-confirm{background:#fff;border:1px solid #d6e3f4;padding:14px;border-radius:14px;display:grid;gap:10px}.grade-state{margin:0;font-size:14px}.grade-final{font-size:20px}.rubric-result{padding:12px 0;border-top:1px solid #dae4f5;display:grid;gap:5px}.manual-grade{margin-top:8px}.grade-confirm .row>.btn{flex:1 1 160px}.grade-question h3{margin:12px 0 6px}
+.grade-action-message{font-size:14px;color:#24538e;line-height:1.5;margin:0}.grade-action-message:empty{display:none}.rubric-result input{max-width:180px}.grade-confirm .btn{white-space:normal}
 </style>
 </head>
-<body><header><div class="brand"><div class="logo" aria-hidden="true">✦</div><div>LỚP HỌC THẦY LINH <div><small style="font-size:11px;font-weight:600">NGỮ VĂN · HỌC TẬP SÁNG TẠO · v3.8</small></div></div></div><button id="home" class="btn secondary">Trang chủ</button></header>
+<body><header><div class="brand"><div class="logo" aria-hidden="true">✦</div><div>LỚP HỌC THẦY LINH <div><small style="font-size:11px;font-weight:600">NGỮ VĂN · HỌC TẬP SÁNG TẠO · v3.9</small></div></div></div><button id="home" class="btn secondary">Trang chủ</button></header>
 <main><div id="notice"></div><div id="status" class="status" role="status" aria-live="polite"></div><div id="view"></div></main><footer>LỚP HỌC THẦY LINH · Học từng bước, tiến bộ mỗi ngày.</footer>
 <script type="module">
 import {firebaseConfig} from './firebase-config.js';
@@ -464,6 +465,12 @@ function essaySuggestion(q,k,answer){
  if(rows.some(c=>c.score===null)||Math.abs(weight-max)>0.0001)return {score:null,rows,note:'Đã đối chiếu các ý có thể kiểm tra. Barem có tiêu chí định tính hoặc tổng điểm chưa khớp; giáo viên quyết định điểm câu.',method:'partial'};
  return {score:Math.min(max,sum),rows,note:'Điểm gợi ý dựa trên cụm ý trùng khớp trong barem, không phải AI hiểu nghĩa. Có thể bỏ sót cách diễn đạt tương đương; giáo viên cần đọc bài trước khi xác nhận.',method:'match'};
 }
+function completeRubricScore(values,maxima,max){
+ if(!values.length||values.length!==maxima.length||maxima.some(v=>!Number.isFinite(v)||v<=0)||Math.abs(maxima.reduce((a,b)=>a+b,0)-max)>0.0001)return null;
+ const scores=values.map((v,i)=>readAward(v,maxima[i]));
+ if(scores.some(v=>v===null))return null;
+ return Math.round(scores.reduce((a,b)=>a+b,0)*10000)/10000;
+}
 function review(id,a,key,uid,s){
  const g=graded(a,key,s),entries=[];
  const total=el('strong',{class:'score-total'}),pending=el('p',{class:'muted'});
@@ -492,12 +499,19 @@ function review(id,a,key,uid,s){
   const manualBox=div('stack manual-grade hidden',field('Điểm giáo viên tự cho',manual));
   function paint(){state.textContent=entry.final===null?'Chờ giáo viên xác nhận':entry.source;state.classList.toggle('validation-warning',entry.final===null);state.classList.toggle('validation-ok',entry.final!==null);finalLabel.textContent=entry.final===null?'Chưa chốt điểm':fmt(entry.final)+' / '+fmt(q.points)+' điểm';refresh()}
   function commit(n,source){entry.final=n;entry.source=source;manual.value=String(n);manualBox.classList.add('hidden');paint()}
-  const accept=btn('✓ Đồng ý điểm máy',()=>{if(proposal.score===null)throw Error('Máy chưa đủ căn cứ gợi ý điểm. Thầy tự cho điểm.');commit(proposal.score,'Giáo viên đã xác nhận điểm máy')});
-  accept.disabled=proposal.score===null;
-  const manualBtn=btn('Giáo viên tự cho điểm',()=>{manualBox.classList.remove('hidden');manual.focus()},'secondary');
-  manualBox.append(btn('Lưu điểm giáo viên',()=>{const n=readAward(manual.value,q.points);if(n===null)throw Error('Nhập điểm từ 0 đến '+fmt(q.points)+'.');commit(n,'Điểm do giáo viên tự cho')}));
-  const details=proposal.rows.length?el('details',{class:'optional-rubric'},el('summary',{},'Chi tiết đối chiếu barem'),proposal.rows.map(c=>div('rubric-result',el('strong',{},c.label),el('small',{},c.score===null?'Cần giáo viên đánh giá':fmt(c.score)+' / '+fmt(c.max)+' điểm gợi ý'),el('p',{class:'muted'},c.reason),c.refs.length?el('p',{class:'paper'},'Ý mẫu: '+c.refs.join('; ')):null,c.matched.length?el('p',{class:'paper'},'Trùng khớp: '+c.matched.join('; ')):null))):null;
-  const box=div('q grade-question',heading,el('p',{class:'paper'},q.text),el('h3',{},'Bài làm của học sinh'),el('p',{class:'paper'},typeof answer==='object'&&answer!==null&&Array.isArray(answer.parts)?answer.parts.map((v,j)=>(q.guide?.[j]||'Ý '+(j+1))+':\n'+v).join('\n\n'):essayText(answer)||'Bỏ trống'),k.rubric?el('details',{class:'optional-rubric'},el('summary',{},'Barem giáo viên đã cung cấp'),el('p',{class:'paper'},k.rubric)):null,div('auto-grade',el('small',{},'MÁY ĐỐI CHIẾU BAREM'),el('strong',{},proposal.score===null?'Chưa đủ căn cứ cho điểm':fmt(proposal.score)+' / '+fmt(q.points)+' điểm gợi ý'),el('p',{class:'muted'},proposal.note),details),div('grade-confirm',state,finalLabel,div('row',accept,manualBtn),manualBox));
+  const scoreMessage=el('p',{class:'grade-action-message',role:'status','aria-live':'polite'});let rubricBox=null;let combinedScore=null;
+  const accept=btn('✓ Đồng ý điểm máy',()=>{if(proposal.score!==null&&combinedScore===null){commit(proposal.score,'Giáo viên đã xác nhận điểm máy');scoreMessage.textContent='Đã xác nhận. Có thể đổi điểm nếu cần.';return}if(combinedScore!==null){commit(combinedScore,proposal.score===combinedScore?'Giáo viên đã xác nhận điểm máy':'Giáo viên xác nhận điểm đối chiếu và bổ sung barem');scoreMessage.textContent='Đã xác nhận tổng điểm barem.';return}if(proposal.score!==null){commit(proposal.score,'Giáo viên đã xác nhận điểm máy');scoreMessage.textContent='Đã xác nhận điểm máy.';return}if(rubricBox){rubricBox.open=true;rubricBox.scrollIntoView({block:'center'});const missing=rubricBox.querySelector('input[data-unscored="true"]');missing?.focus();scoreMessage.textContent='Máy chưa chấm đủ tiêu chí. Thầy bổ sung các ô còn trống, rồi bấm Cộng điểm barem và xác nhận.'}else{manualBox.classList.remove('hidden');manual.focus();scoreMessage.textContent='Chưa có điểm máy đủ căn cứ để xác nhận. Thầy nhập điểm chính thức vào ô bên dưới.'}});
+  const manualBtn=btn('Giáo viên tự cho điểm',()=>{manualBox.classList.remove('hidden');manual.focus();scoreMessage.textContent='Thầy nhập điểm chính thức rồi bấm Lưu điểm giáo viên.'},'secondary');
+  manualBox.append(btn('Lưu điểm giáo viên',()=>{const n=readAward(manual.value,q.points);if(n===null)throw Error('Nhập điểm từ 0 đến '+fmt(q.points)+'.');commit(n,'Điểm do giáo viên tự cho');scoreMessage.textContent='Đã lưu điểm giáo viên.'}));
+  const compatible=proposal.rows.length>0&&proposal.rows.every(c=>Number.isFinite(c.max)&&c.max>0)&&Math.abs(proposal.rows.reduce((n,c)=>n+c.max,0)-q.points)<=0.0001;
+  const rubricFields=compatible?proposal.rows.map(c=>({c,input:el('input',{type:'text',inputmode:'decimal',placeholder:'Thầy bổ sung điểm',value:c.score??'','data-unscored':String(c.score===null),'aria-label':'Điểm tiêu chí '+c.label})})):[];
+  const resultLabel=el('strong',{class:'grade-final'},'');
+  function updateRubric(){combinedScore=completeRubricScore(rubricFields.map(x=>x.input.value),rubricFields.map(x=>x.c.max),q.points);resultLabel.textContent=combinedScore===null?'Còn tiêu chí chưa có điểm hợp lệ':'Tổng điểm barem: '+fmt(combinedScore)+' / '+fmt(q.points);return combinedScore}
+  for(const x of rubricFields)x.input.addEventListener('input',()=>{x.input.setAttribute('data-unscored',String(readAward(x.input.value,x.c.max)===null));updateRubric()});
+  const details=proposal.rows.length?el('details',{class:'optional-rubric'},el('summary',{},'Chi tiết đối chiếu barem'),proposal.rows.map((c,j)=>div('rubric-result',el('strong',{},c.label),el('small',{},c.score===null?'Cần giáo viên đánh giá':fmt(c.score)+' / '+fmt(c.max)+' điểm gợi ý'),el('p',{class:'muted'},c.reason),c.refs.length?el('p',{class:'paper'},'Ý mẫu: '+c.refs.join('; ')):null,c.matched.length?el('p',{class:'paper'},'Trùng khớp: '+c.matched.join('; ')):null,compatible?field('Điểm tiêu chí (0 – '+fmt(c.max)+')',rubricFields[j].input):null)),compatible?div('stack',resultLabel,btn('Cộng điểm barem và xác nhận',()=>{const n=updateRubric();if(n===null){scoreMessage.textContent='Hãy điền các tiêu chí còn thiếu hoặc chọn Giáo viên tự cho điểm.';return}commit(n,'Giáo viên xác nhận điểm theo barem');scoreMessage.textContent='Đã xác nhận tổng điểm barem.'})):el('p',{class:'muted'},'Tổng barem không khớp điểm tối đa; thầy có thể nhập điểm chính thức trực tiếp.')):null;
+  if(compatible){rubricBox=details;updateRubric()}
+
+  const box=div('q grade-question',heading,el('p',{class:'paper'},q.text),el('h3',{},'Bài làm của học sinh'),el('p',{class:'paper'},typeof answer==='object'&&answer!==null&&Array.isArray(answer.parts)?answer.parts.map((v,j)=>(q.guide?.[j]||'Ý '+(j+1))+':\n'+v).join('\n\n'):essayText(answer)||'Bỏ trống'),k.rubric?el('details',{class:'optional-rubric'},el('summary',{},'Barem giáo viên đã cung cấp'),el('p',{class:'paper'},k.rubric)):null,div('auto-grade',el('small',{},'MÁY ĐỐI CHIẾU BAREM'),el('strong',{},proposal.score===null?'Chưa đủ căn cứ cho điểm':fmt(proposal.score)+' / '+fmt(q.points)+' điểm gợi ý'),el('p',{class:'muted'},proposal.note),details),div('grade-confirm',state,finalLabel,div('row',accept,manualBtn),scoreMessage,manualBox));
   paint();return box
  });
  const feedback=area('Nhận xét (không bắt buộc)',s.feedback||'');
