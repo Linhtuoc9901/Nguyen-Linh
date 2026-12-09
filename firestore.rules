@@ -1,0 +1,39 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function signed() { return request.auth != null; }
+  function teacher() { return signed() && exists(/databases/$(database)/documents/teachers/$(request.auth.uid)); }
+  function owner(id) { return teacher() && get(/databases/$(database)/documents/assignments/$(id)).data.owner == request.auth.uid; }
+  match /teachers/{uid} {
+   allow get: if signed() && request.auth.uid == uid;
+   allow list, write: if false;
+  }
+  match /assignments/{id} {
+   allow get: if signed();
+   allow list: if teacher() && resource.data.owner == request.auth.uid;
+   allow create: if teacher() && request.resource.data.owner == request.auth.uid
+     && request.resource.data.questions is list && request.resource.data.questions.size() > 0
+     && request.resource.data.questions.size() <= 30;
+   allow update, delete: if false;
+   match /private/{doc} {
+    allow read: if owner(id);
+    allow create: if teacher() && getAfter(/databases/$(database)/documents/assignments/$(id)).data.owner == request.auth.uid;
+    allow update, delete: if false;
+   }
+   match /submissions/{uid} {
+    function assignment() { return get(/databases/$(database)/documents/assignments/$(id)).data; }
+    allow get: if signed() && (request.auth.uid == uid || owner(id));
+    allow list: if owner(id);
+    allow create: if signed() && request.auth.uid == uid
+      && request.resource.data.keys().hasOnly(['name','className','answers','submittedAt'])
+      && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 100
+      && request.resource.data.className is string && request.resource.data.className.size() > 0 && request.resource.data.className.size() <= 50
+      && request.resource.data.answers is list && request.resource.data.answers.size() == assignment().questions.size()
+      && request.resource.data.submittedAt == request.time
+      && (assignment().deadline == 0 || request.time.toMillis() <= assignment().deadline);
+    allow update: if owner(id) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['scores','score','maxScore','feedback','released']);
+    allow delete: if false;
+   }
+  }
+ }
+}
