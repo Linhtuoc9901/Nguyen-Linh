@@ -1,0 +1,10 @@
+const test=require('node:test'),assert=require('node:assert/strict'),{prepare,validate}=require('./grading');
+const q={type:'text',points:2,text:'Nêu ý nghĩa',guide:[]},k={rubric:'Ý chính 1 điểm, diễn đạt 1 điểm',criteria:[{label:'Ý chính',max:1},{label:'Diễn đạt',max:1}]};
+const input=prepare(q,k,'Nguyễn A học tốt',['Nguyễn A']);
+const result={rows:[{index:0,score:.75,reason:'Đúng ý',evidence:'học tốt'},{index:1,score:.5,reason:'Cần rõ hơn',evidence:'không có thật'}],feedback:'Cần bổ sung',strengths:'Đúng ý',improvements:'Lập luận'};
+test('ẩn tên và cộng điểm',()=>{assert(!input.answer.includes('Nguyễn A'));const r=validate(result,input);assert.equal(r.score,1.25);assert.equal(r.rows[1].evidence,'')});
+test('không nhận điểm vượt trần',()=>assert.throws(()=>validate({...result,rows:[{...result.rows[0],score:2},result.rows[1]]},input)));
+test('không nhận tiêu chí thiếu hoặc trùng',()=>assert.throws(()=>validate({...result,rows:[result.rows[0],result.rows[0]]},input)));
+test('không tự tạo barem',()=>assert.throws(()=>prepare(q,{},'Bài viết')));
+test('không bỏ qua hình ảnh',()=>assert.throws(()=>prepare({...q,images:['img']},k,'Bài viết')));
+test('không chấm sai tổng barem',()=>assert.throws(()=>prepare({...q,points:3},k,'Bài viết')));
