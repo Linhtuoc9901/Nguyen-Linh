@@ -57,21 +57,22 @@ function rubricDetails(lines){
  return {criteria,totals,unscored};
 }
 function normalizeScoreTables(blocks,keyOnly=false){
- const out=[];let cols=null,active=false,lastNum=null;
- const norm=x=>String(x).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').toLowerCase().trim();
+ const out=[];let cols=null,active=false,lastNum=null,lastSection='';
+ const norm=x=>String(x).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[đĐ]/g,'d').toLowerCase().trim();
  for(const b of blocks){
   if(!b.cells){cols=null;active=false;lastNum=null;out.push(b);continue}
   const cells=b.cells.map(c=>normalizeWordText(c).trim()),h=cells.map(norm);
-  const qi=h.findIndex(x=>/^(cau(?: hoi)?|stt|so cau)$/.test(x)),pi=h.findIndex(x=>/^(diem(?: so| toi da)?|thang diem|so diem)$/.test(x)),ai=h.findIndex(x=>/^(dap an(?: dung)?|tra loi)$/.test(x)),ci=h.findIndex(x=>/^(noi dung(?: dap an)?|huong dan cham|tieu chi(?: cham)?|yeu cau(?: can dat)?)$/.test(x));
+  const si=h.findIndex(x=>/^(phan|muc)$/.test(x)),yi=h.findIndex(x=>/^(y|tieu muc)$/.test(x));const qi=h.findIndex(x=>/^(cau(?: hoi)?|stt|so cau)$/.test(x)),pi=h.findIndex(x=>/^(diem(?: so| toi da)?|thang diem|so diem)$/.test(x)),ai=h.findIndex(x=>/^(dap an(?: dung)?|tra loi)$/.test(x)),ci=h.findIndex(x=>/^(noi dung(?: dap an)?|huong dan cham|tieu chi(?: cham)?|yeu cau(?: can dat)?)$/.test(x));
   if(qi>=0&&pi>=0&&(ai>=0||ci>=0||keyOnly)){
-   cols={qi,pi,ai,ci};active=true;lastNum=null;out.push({text:'ĐÁP ÁN VÀ HƯỚNG DẪN CHẤM',images:[]});continue
+   cols={qi,pi,ai,ci,si,yi};active=true;lastNum=null;lastSection='';out.push({text:'ĐÁP ÁN VÀ HƯỚNG DẪN CHẤM',images:[]});continue
   }
   if(!active||!cols){out.push(b);continue}
+  const partName=cols.si>=0?cells[cols.si]||'':'';if(partName&&partName!==lastSection){lastSection=partName;lastNum=null;if(examSection(partName))out.push({text:partName,images:[]});else out.push({text:'[Phần chưa xác định: '+partName+']',images:[]})}
   const cell=cells[cols.qi]||'',m=cell.match(/^(?:Câu\s*)?(\d+)\s*[.:)]?$/i),p=readPoint(cells[cols.pi]||''),ans=cols.ai>=0?cells[cols.ai]||'':'',detail=cols.ci>=0?cells[cols.ci]||'':'';
-  if(m){lastNum=Number(m[1]);out.push({text:'Câu '+lastNum+':',images:[]})}
+  if(m&&lastNum!==Number(m[1])){lastNum=Number(m[1]);out.push({text:'Câu '+lastNum+':',images:[]})}
   if(!lastNum){out.push(b);continue}
   if(/^[A-D]$/i.test(ans)){out.push({text:'Đáp án: '+ans.toUpperCase(),images:[]});if(p!==null)out.push({text:'Điểm: '+p,images:[]});if(detail)out.push({text:detail,images:[]});continue}
-  const content=[ans,detail].filter(Boolean).join(' – ');
+  const content=[cols.yi>=0?cells[cols.yi]:'',ans,detail].filter(Boolean).join(' – ');
   if(p!==null&&content){out.push({text:content.replace(/\n/g,' ')+' : '+p+' điểm',images:[]})}
   else if(p!==null&&m)out.push({text:'Điểm: '+p,images:[]});
   else if(content)out.push({text:content,images:[]});
@@ -114,7 +115,7 @@ function parseBlocks(blocks,keyOnly=false){
  function finishLooseSection(){
   if(!keyOnly&&part==='body'&&sectionId==='writing'&&sectionGroup&&!sectionGroup.items.length&&(intro.length||looseImages.length)){
    const raw=intro.join('\n').trim();
-   if(raw){const x=make(1,raw);x.images.push(...looseImages);sectionGroup.items.push(x);qs.push(x);warnings.push('Phần Viết/Làm văn không đánh số: giữ nguyên toàn bộ yêu cầu thành một câu. Kiểm tra nếu đề có nhiều yêu cầu riêng.')}
+   if(raw){const x=make(1,raw);x.originalQuestionLabel='Yêu cầu không đánh số';x.images.push(...looseImages);sectionGroup.items.push(x);qs.push(x);warnings.push('Phần Viết/Làm văn không đánh số: giữ nguyên toàn bộ yêu cầu thành một câu. Kiểm tra nếu đề có nhiều yêu cầu riêng.')}
   }else if(!keyOnly&&part==='body'&&intro.length&&sectionGroup&&!sectionGroup.items.length){
    warnings.push('Có phần chưa nhận diện được câu hỏi: '+intro.join(' ').slice(0,120)+'. Xem văn bản gốc và thêm câu nếu cần.')
   }
@@ -195,7 +196,7 @@ function parseBlocks(blocks,keyOnly=false){
   if(m){
    const num=Number(m[1]),body=m[2].trim();sectionNumbering=explicit?'explicit':sectionNumbering||(bare&&m===bare?'bare':'implicit');sectionLast=num;lastOpt=-1;const tag=stripQuestionPoint(body);
    if(part==='key'||keyOnly){q=findKey(num);part='key';if(!q)continue;if(tag.points.length===1)setPoint(q,tag.points[0],'Đáp án / barem');if(tag.points.length>1){q.pointConflict=true;warnings.push('Câu '+num+' có nhiều mức điểm trong tiêu đề đáp án.')}let k=tag.text.match(/^(?:Đáp án\s*[:：]?\s*)?\(?([A-D])\)?[.)]?(?:\s*[,;–-]?\s*(\d+(?:[.,]\d+)?)\s*(?:điểm|đ)?)?$/i);if(k){q.correct=k[1].toUpperCase();if(k[2])setPoint(q,number(k[2]),'Đáp án / barem')}else if(tag.text){if(!tag.points.length&&readPoint(tag.text)!==null&&/^\s*\d+(?:[.,]\d+)?\s*(?:điểm|đ)\s*$/i.test(tag.text))setPoint(q,readPoint(tag.text),'Đáp án / barem');else q.rubric.push(tag.text+(tag.points.length===1?' ('+tag.points[0]+' điểm)':''))}continue}
-   q=make(num,'');let stem=tag.text;if(tag.points.length===1)setPoint(q,tag.points[0],'Điểm ghi trong đề');if(tag.points.length>1){q.pointConflict=true;warnings.push('Câu '+num+' có nhiều mức điểm trong nội dung; cần kiểm tra.')}if(sectionGroup)sectionGroup.items.push(q);
+   q=make(num,'');q.originalQuestionLabel=explicit?(line.match(/^(?:Câu(?:\s+hỏi)?|Question|Bài|Yêu\s+cầu)\s*\d+/i)?.[0]||'Câu '+num):bare&&m===bare?String(num):'Yêu cầu '+num;let stem=tag.text;if(tag.points.length===1)setPoint(q,tag.points[0],'Điểm ghi trong đề');if(tag.points.length>1){q.pointConflict=true;warnings.push('Câu '+num+' có nhiều mức điểm trong nội dung; cần kiểm tra.')}if(sectionGroup)sectionGroup.items.push(q);
    if(intro.length){sharedPassage=intro.join('\n');intro=[]}if(sharedPassage)q.passage=sharedPassage;if(looseImages.length){sharedImages=looseImages.slice();looseImages=[]}q.images.push(...sharedImages);qs.push(q);part='body';if(stem)content(stem,true);q.images.push(...b.images);continue
   }
   if(!q){if(!keyOnly&&part==='body'){intro.push(line);looseImages.push(...b.images)}else if(part==='key')warnings.push('Nội dung đáp án chưa gắn câu: '+line.slice(0,100));continue}
