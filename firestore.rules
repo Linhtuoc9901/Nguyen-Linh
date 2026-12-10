@@ -14,7 +14,15 @@ service cloud.firestore {
    allow create: if teacher() && request.resource.data.owner == request.auth.uid
      && request.resource.data.questions is list && request.resource.data.questions.size() > 0
      && request.resource.data.questions.size() <= 30;
-   allow update, delete: if false;
+   // v3.16: owner may change metadata or archive/restore; never mutate question content.
+   allow update: if owner(id)
+     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','className','deadline','archived','updatedAt'])
+     && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 200
+     && request.resource.data.className is string && request.resource.data.className.size() > 0 && request.resource.data.className.size() <= 200
+     && request.resource.data.deadline is int && request.resource.data.deadline >= 0
+     && request.resource.data.get('archived',false) is bool
+     && request.resource.data.updatedAt is int;
+   allow delete: if false;
    match /private/{doc} {
     allow read: if owner(id);
     allow create: if teacher() && getAfter(/databases/$(database)/documents/assignments/$(id)).data.owner == request.auth.uid;
@@ -30,6 +38,7 @@ service cloud.firestore {
       && request.resource.data.className is string && request.resource.data.className.size() > 0 && request.resource.data.className.size() <= 50
       && request.resource.data.answers is list && request.resource.data.answers.size() == assignment().questions.size()
       && request.resource.data.submittedAt == request.time
+      && assignment().get('archived',false) == false
       && (assignment().deadline == 0 || request.time.toMillis() <= assignment().deadline);
     allow update: if owner(id) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['scores','score','maxScore','feedback','released']);
     allow delete: if false;
