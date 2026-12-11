@@ -28,14 +28,15 @@ service cloud.firestore {
     allow create: if teacher() && getAfter(/databases/$(database)/documents/assignments/$(id)).data.owner == request.auth.uid;
     allow update, delete: if false;
    }
-   // v3.25: optional teacher-published honor snapshot; no access to other students' submissions.
+   // v3.26: teacher chooses top or full publication; legacy snapshots default to top.
    match /honor/{doc} {
     allow get: if doc == 'published' && signed()
       && (owner(id) || exists(/databases/$(database)/documents/assignments/$(id)/submissions/$(request.auth.uid)));
     allow list: if false;
     allow create, update: if doc == 'published' && owner(id)
       && request.resource.data.keys().hasAll(['rows','maximum','publishedAt'])
-      && request.resource.data.keys().hasOnly(['rows','maximum','publishedAt'])
+      && request.resource.data.keys().hasOnly(['rows','maximum','publishedAt','viewMode'])
+      && request.resource.data.get('viewMode','top') in ['top','full']
       && request.resource.data.rows is list
       && request.resource.data.rows.size() > 0 && request.resource.data.rows.size() <= 900
       && (request.resource.data.maximum is int || request.resource.data.maximum is float)
